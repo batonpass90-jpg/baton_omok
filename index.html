@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>오목</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #f7f5f0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100vh;
+    padding: 2rem 1rem;
+    color: #1a1a1a;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 1.2rem; letter-spacing: -0.3px; }
+  #turn-indicator {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 15px; font-weight: 500; margin-bottom: 0.5rem;
+  }
+  #stone-preview {
+    width: 20px; height: 20px; border-radius: 50%;
+  }
+  #scores {
+    display: flex; gap: 1.5rem; font-size: 13px;
+    color: #666; margin-bottom: 0.6rem;
+  }
+  .score-item { display: flex; align-items: center; gap: 6px; }
+  .score-dot { width: 12px; height: 12px; border-radius: 50%; }
+  #msg {
+    font-size: 16px; font-weight: 600; min-height: 24px;
+    margin-bottom: 0.6rem; color: #c0392b;
+  }
+  canvas {
+    border-radius: 8px;
+    cursor: crosshair;
+    border: 1px solid #c8a84b;
+    max-width: 100%;
+  }
+  #btn-row {
+    display: flex; gap: 10px; margin-top: 1rem;
+  }
+  button {
+    font-size: 14px; padding: 8px 22px;
+    border-radius: 8px; border: 1px solid #ccc;
+    background: #fff; color: #1a1a1a;
+    cursor: pointer; font-family: inherit;
+    transition: background 0.15s;
+  }
+  button:hover { background: #f0ede8; }
+  @media (max-width: 520px) {
+    canvas { width: 100%; height: auto; }
+  }
+</style>
+</head>
+<body>
+
+<h1>오목</h1>
+<div id="turn-indicator">
+  <div id="stone-preview" style="background:#1a1a1a; border:1.5px solid #555;"></div>
+  <span id="turn-text">흑돌 차례</span>
+</div>
+<div id="scores">
+  <div class="score-item">
+    <div class="score-dot" style="background:#1a1a1a;border:1px solid #888;"></div>
+    <span id="score-black">흑 0승</span>
+  </div>
+  <div class="score-item">
+    <div class="score-dot" style="background:#f5f5f0;border:1px solid #888;"></div>
+    <span id="score-white">백 0승</span>
+  </div>
+</div>
+<div id="msg"></div>
+<canvas id="board" width="480" height="480"></canvas>
+<div id="btn-row">
+  <button onclick="resetGame()">새 게임</button>
+  <button onclick="undoMove()">무르기</button>
+</div>
+
+<script>
+const GRID = 15;
+const CANVAS_SIZE = 480;
+const PADDING = 28;
+const STEP = (CANVAS_SIZE - PADDING * 2) / (GRID - 1);
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+
+let board = [], currentPlayer = 1, gameOver = false, history = [], scores = [0, 0], lastMove = null;
+
+function initBoard() {
+  board = Array.from({ length: GRID }, () => Array(GRID).fill(0));
+  history = [];
+  lastMove = null;
+}
+
+function drawBoard() {
+  const bg = '#f0c870', line = '#8b6914', star = '#5a4010';
+  const blackFill = '#1a1a1a', blackStr = '#555';
+  const whiteFill = '#f5f5f0', whiteStr = '#aaa';
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 0.8;
+  for (let i = 0; i < GRID; i++) {
+    const x = PADDING + i * STEP;
+    const y = PADDING + i * STEP;
+    ctx.beginPath(); ctx.moveTo(x, PADDING); ctx.lineTo(x, PADDING + (GRID-1)*STEP); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(PADDING, y); ctx.lineTo(PADDING + (GRID-1)*STEP, y); ctx.stroke();
+  }
+
+  ctx.fillStyle = star;
+  [[3,3],[3,7],[3,11],[7,3],[7,7],[7,11],[11,3],[11,7],[11,11]].forEach(([r, c]) => {
+    ctx.beginPath();
+    ctx.arc(PADDING + c * STEP, PADDING + r * STEP, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      if (!board[r][c]) continue;
+      const x = PADDING + c * STEP, y = PADDING + r * STEP;
+      const radius = STEP * 0.44;
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2);
+      if (board[r][c] === 1) {
+        ctx.fillStyle = blackFill; ctx.fill();
+        ctx.strokeStyle = blackStr; ctx.lineWidth = 0.5; ctx.stroke();
+      } else {
+        ctx.fillStyle = whiteFill; ctx.fill();
+        ctx.strokeStyle = whiteStr; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+  }
+
+  if (lastMove) {
+    const x = PADDING + lastMove.col * STEP, y = PADDING + lastMove.r * STEP;
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.5;
+    const s = 4;
+    ctx.beginPath(); ctx.moveTo(x-s, y); ctx.lineTo(x+s, y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, y-s); ctx.lineTo(x, y+s); ctx.stroke();
+  }
+}
+
+function getCell(e) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = CANVAS_SIZE / rect.width;
+  const scaleY = CANVAS_SIZE / rect.height;
+  const x = (e.clientX - rect.left) * scaleX;
+  const y = (e.clientY - rect.top) * scaleY;
+  const col = Math.round((x - PADDING) / STEP);
+  const r = Math.round((y - PADDING) / STEP);
+  if (col < 0 || col >= GRID || r < 0 || r >= GRID) return null;
+  return { r, col };
+}
+
+canvas.addEventListener('click', e => {
+  if (gameOver) return;
+  const cell = getCell(e);
+  if (!cell || board[cell.r][cell.col]) return;
+  const { r, col } = cell;
+
+  // 흑돌 금수 체크
+  if (currentPlayer === 1) {
+    const forbidden = getForbiddenReason(r, col);
+    if (forbidden) {
+      document.getElementById('msg').textContent = `금수! (${forbidden})`;
+      setTimeout(() => { if (!gameOver) document.getElementById('msg').textContent = ''; }, 1500);
+      return;
+    }
+  }
+
+  board[r][col] = currentPlayer;
+  history.push({ r, col, player: currentPlayer });
+  lastMove = { r, col };
+  drawBoard();
+
+  if (checkWin(r, col, currentPlayer)) {
+    const name = currentPlayer === 1 ? '흑돌' : '백돌';
+    scores[currentPlayer - 1]++;
+    document.getElementById('msg').textContent = `${name} 승리!`;
+    gameOver = true;
+    updateScores();
+    return;
+  }
+  if (history.length === GRID * GRID) {
+    document.getElementById('msg').textContent = '무승부!';
+    gameOver = true;
+    return;
+  }
+  currentPlayer = currentPlayer === 1 ? 2 : 1;
+  updateTurn();
+});
+
+canvas.addEventListener('mousemove', e => {
+  if (gameOver) return;
+  const cell = getCell(e);
+  canvas.style.cursor = (cell && !board[cell.r][cell.col]) ? 'pointer' : 'crosshair';
+});
+
+// 특정 방향으로 연속된 돌 수 카운트
+function countDir(r, col, dr, dc, player) {
+  let count = 0;
+  let nr = r + dr, nc = col + dc;
+  while (nr >= 0 && nr < GRID && nc >= 0 && nc < GRID && board[nr][nc] === player) {
+    count++; nr += dr; nc += dc;
+  }
+  return count;
+}
+
+// 한 방향 축의 연속 길이 (양방향 합산)
+function lineLength(r, col, dr, dc, player) {
+  return 1 + countDir(r, col, dr, dc, player) + countDir(r, col, -dr, -dc, player);
+}
+
+// 열린 3 판별: 해당 위치에 player 돌을 놓았을 때 특정 방향으로 양끝 열린 3 만드는지
+// "열린 3" = 정확히 3개 연속이고 양쪽 모두 빈칸(확장 가능)
+function isOpenThree(r, col, dr, dc, player) {
+  board[r][col] = player;
+  const result = _isOpenThree(r, col, dr, dc, player);
+  board[r][col] = 0;
+  return result;
+}
+
+function _isOpenThree(r, col, dr, dc, player) {
+  // 이 방향 전체 연속 길이
+  const len = lineLength(r, col, dr, dc, player);
+  if (len !== 3) return false;
+
+  // 양쪽 끝 확인
+  const fwd = countDir(r, col, dr, dc, player);
+  const bwd = countDir(r, col, -dr, -dc, player);
+  const endFwdR = r + (fwd + 1) * dr;
+  const endFwdC = col + (fwd + 1) * dc;
+  const endBwdR = r - (bwd + 1) * dr;
+  const endBwdC = col - (bwd + 1) * dc;
+
+  const fwdOpen = endFwdR >= 0 && endFwdR < GRID && endFwdC >= 0 && endFwdC < GRID && board[endFwdR][endFwdC] === 0;
+  const bwdOpen = endBwdR >= 0 && endBwdR < GRID && endBwdC >= 0 && endBwdC < GRID && board[endBwdR][endBwdC] === 0;
+
+  return fwdOpen && bwdOpen;
+}
+
+// 열린 4 판별: 정확히 4개 연속이고 적어도 한쪽이 열린 경우
+function isOpenFour(r, col, dr, dc, player) {
+  board[r][col] = player;
+  const result = _isOpenFour(r, col, dr, dc, player);
+  board[r][col] = 0;
+  return result;
+}
+
+function _isOpenFour(r, col, dr, dc, player) {
+  const len = lineLength(r, col, dr, dc, player);
+  if (len !== 4) return false;
+
+  const fwd = countDir(r, col, dr, dc, player);
+  const bwd = countDir(r, col, -dr, -dc, player);
+  const endFwdR = r + (fwd + 1) * dr, endFwdC = col + (fwd + 1) * dc;
+  const endBwdR = r - (bwd + 1) * dr, endBwdC = col - (bwd + 1) * dc;
+
+  const fwdOpen = endFwdR >= 0 && endFwdR < GRID && endFwdC >= 0 && endFwdC < GRID && board[endFwdR][endFwdC] === 0;
+  const bwdOpen = endBwdR >= 0 && endBwdR < GRID && endBwdC >= 0 && endBwdC < GRID && board[endBwdR][endBwdC] === 0;
+
+  return fwdOpen || bwdOpen;
+}
+
+const DIRS = [[0,1],[1,0],[1,1],[1,-1]];
+
+// 금수 판별: 33, 44, 장목(6+)
+function getForbiddenReason(r, col) {
+  board[r][col] = 1;
+
+  // 장목: 6개 이상 연속
+  for (const [dr, dc] of DIRS) {
+    if (lineLength(r, col, dr, dc, 1) >= 6) {
+      board[r][col] = 0;
+      return '장목';
+    }
+  }
+
+  // 정확히 5개면 승리 → 금수 아님 (장목만 금수)
+  let wins5 = false;
+  for (const [dr, dc] of DIRS) {
+    if (lineLength(r, col, dr, dc, 1) === 5) { wins5 = true; break; }
+  }
+  if (wins5) { board[r][col] = 0; return null; }
+
+  // 44: 열린4 방향이 2개 이상
+  let fourCount = 0;
+  for (const [dr, dc] of DIRS) {
+    if (_isOpenFour(r, col, dr, dc, 1)) fourCount++;
+  }
+  // 막힌 4도 포함: 4개 연속이면 방향별로 체크
+  // (정확히 4개 연속이기만 해도 44 카운트)
+  let four2Count = 0;
+  for (const [dr, dc] of DIRS) {
+    if (lineLength(r, col, dr, dc, 1) === 4) four2Count++;
+  }
+  board[r][col] = 0;
+
+  if (four2Count >= 2) return '44';
+
+  // 33: 열린3 방향이 2개 이상
+  board[r][col] = 1;
+  let threeCount = 0;
+  for (const [dr, dc] of DIRS) {
+    if (_isOpenThree(r, col, dr, dc, 1)) threeCount++;
+  }
+  board[r][col] = 0;
+
+  if (threeCount >= 2) return '33';
+
+  return null;
+}
+
+function checkWin(r, col, player) {
+  const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+  for (const [dr, dc] of dirs) {
+    const len = lineLength(r, col, dr, dc, player);
+    // 백은 장목도 승리, 흑은 정확히 5개만
+    if (player === 2 && len >= 5) return true;
+    if (player === 1 && len === 5) return true;
+  }
+  return false;
+}
+
+function updateTurn() {
+  const isBlack = currentPlayer === 1;
+  document.getElementById('stone-preview').style.background = isBlack ? '#1a1a1a' : '#f5f5f0';
+  document.getElementById('stone-preview').style.border = isBlack ? '1.5px solid #555' : '1.5px solid #aaa';
+  document.getElementById('turn-text').textContent = isBlack ? '흑돌 차례' : '백돌 차례';
+}
+
+function updateScores() {
+  document.getElementById('score-black').textContent = `흑 ${scores[0]}승`;
+  document.getElementById('score-white').textContent = `백 ${scores[1]}승`;
+}
+
+function resetGame() {
+  initBoard();
+  currentPlayer = 1;
+  gameOver = false;
+  document.getElementById('msg').textContent = '';
+  updateTurn();
+  drawBoard();
+}
+
+function undoMove() {
+  if (!history.length || gameOver) return;
+  const last = history.pop();
+  board[last.r][last.col] = 0;
+  currentPlayer = last.player;
+  lastMove = history.length ? { r: history[history.length-1].r, col: history[history.length-1].col } : null;
+  document.getElementById('msg').textContent = '';
+  drawBoard();
+  updateTurn();
+}
+
+initBoard();
+drawBoard();
+</script>
+</body>
+</html>
